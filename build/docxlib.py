@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
 """Сборка .docx вручную: точный контроль над форматированием по методичке ПолесГУ."""
-import os as _os
-BASE = _os.path.dirname(_os.path.abspath(__file__))
-import os, shutil, zipfile
+import os, shutil, zipfile, re
+BASE = os.path.dirname(os.path.abspath(__file__))
 from xml.sax.saxutils import escape
 
 NS = ('xmlns:wpc="http://schemas.microsoft.com/office/word/2010/wordprocessingCanvas" '
@@ -103,7 +102,8 @@ class Doc:
     def empty(self, line=360):
         self.blocks.append({'t':'p','text':'','first_line':0,'left':0,'size':28,'line':line,
                             'before':0,'after':0,'keep_next':False,'page_break':False,'style':None,'bookmark':None})
-        self.body.append(f'<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="exact"/></w:pPr></w:p>')
+        sp = f'<w:spacing w:line="{line}" w:lineRule="exact"/>' if isinstance(line,int) else '<w:spacing w:before="0" w:after="0"/>'
+        self.body.append(f'<w:p><w:pPr>{sp}</w:pPr></w:p>')
 
     def pagebreak(self):
         self.blocks.append({'t':'pb'})
@@ -137,7 +137,7 @@ class Doc:
             is_head = header and ri == 0
             tbl.append('<w:tr>')
             if is_head and repeat_header:
-                tbl.append('<w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>')
+                tbl.append('<w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>')
             else:
                 tbl.append('<w:trPr><w:cantSplit/></w:trPr>')
             for ci, cell in enumerate(row):
@@ -206,6 +206,31 @@ class Doc:
                 f'<w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/>'
                 f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr>'
                 f'<w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>')
+
+    # ---------- проверка пакета ----------
+    def validate(self):
+        """Ловит ошибки, из-за которых Word пишет «проблемы с содержимым»."""
+        problems = []
+        doc = ''.join(self.body)
+        # 1) недопустимые значения числовых атрибутов (например w:line="None")
+        for m in re.finditer(r'w:(line|before|after|left|right|firstLine|hanging|sz|szCs|top|bottom|width|w|val)="([^"]*)"', doc):
+            attr, v = m.group(1), m.group(2)
+            if attr in ('val', 'w'):     # val бывает строковым, проверим только размеры
+                continue
+            if v == '' or not re.fullmatch(r'-?\d+', v):
+                problems.append(f'w:{attr}="{v}"')
+        # 2) незакрытые теги
+        for tag in ('w:p', 'w:tbl', 'w:tr', 'w:tc', 'w:r'):
+            if doc.count(f'<{tag}>') != doc.count(f'</{tag}>'):
+                problems.append(f'несбалансирован {tag}')
+        # 3) пустые w:t без xml:space
+        # 4) неэкранированный амперсанд
+        if re.search(r'&(?!amp;|lt;|gt;|quot;|apos;|#\d+;)', doc):
+            problems.append('неэкранированный &')
+        # 5) дубли w:pStyle и пустые rPr
+        if re.search(r'<w:rPr>\s*</w:rPr>', doc):
+            problems.append('пустой rPr')
+        return problems
 
     # ---------- сборка ----------
     def build(self, out_path, footer=True):

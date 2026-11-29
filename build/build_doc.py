@@ -30,6 +30,9 @@ def build(pages=None, out=BASE + '/out.docx'):
     import docxlib
     importlib.reload(docxlib)
     d = g['build_doc'](docxlib, pages or {}, TOC_ENTRIES)
+    probs = d.validate()
+    if probs:
+        raise SystemExit('ОШИБКИ ПАКЕТА: ' + '; '.join(sorted(set(probs))[:10]))
     d.build(out)
     return d
 
